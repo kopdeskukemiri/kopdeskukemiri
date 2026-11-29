@@ -1,6 +1,7 @@
 {
   "name": "Kopdesku Desa Kemiri",
   "short_name": "Kopdesku Kemiri",
+  "description": "Aplikasi belanja Koperasi Desa Merah Putih Kemiri: pesan kebutuhan harian dari koperasi desa.",
   "lang": "id",
   "start_url": "./index.html",
   "scope": "./",
