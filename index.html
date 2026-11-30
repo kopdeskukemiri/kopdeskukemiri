@@ -12,7 +12,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://upload-widget.cloudinary.com/global/all.js" type="text/javascript"></script>
 <style>
 :root{
   --red:#DC2626; --red-dark:#B91C1C; --red-deep:#991B1B;
@@ -1145,9 +1144,8 @@ const firebaseConfig = {
   messagingSenderId: "731967951426",
   appId: "1:731967951426:web:a2aa11c155f149b8e3d3db"
 };
-const CLOUDINARY_CLOUD_NAME = "v30lhp3p";
-const CLOUDINARY_UPLOAD_PRESET = "koperasi_preset";
-const CLOUDINARY_FOLDER = "produk-koperasi";
+// Ganti dengan URL Worker kamu setelah deploy
+const UPLOAD_WORKER_URL = "https://toko-img.astrob379.workers.dev";
 const PLACEHOLDER = "https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80";
 const UMKM_CAT = "UMKM";
 const KOPERASI_LAT = -7.0793848;
@@ -2225,28 +2223,49 @@ $("#addrLabelChips")?.addEventListener("click", e => {
   document.getElementById('addrLabel').value = chip.dataset.label || '';
 });
 
-/* ================= CLOUDINARY ================= */
-let cloudinaryWidget = null;
-let uploadSuccessCallback = null;
-function initCloudinaryWidget() {
-  if (typeof cloudinary === "undefined") return;
-  cloudinaryWidget = cloudinary.createUploadWidget({
-    cloudName: CLOUDINARY_CLOUD_NAME, uploadPreset: CLOUDINARY_UPLOAD_PRESET, folder: CLOUDINARY_FOLDER,
-    sources: ["local", "camera", "url"], multiple: false, maxFileSize: 5000000,
-    clientAllowedFormats: ["jpg","jpeg","png","webp","gif"], cropping: false, language: "id"
-  }, (error, result) => {
-    if (error) { toast("Upload gagal: " + (error.message || "coba lagi"), "err"); return; }
-    if (result.event === "success") {
-      const url = result.info.secure_url;
-      if (uploadSuccessCallback) { const cb = uploadSuccessCallback; uploadSuccessCallback = null; cb(url); }
-    }
-  });
+/* ================= UPLOAD GAMBAR (Telegram via Cloudflare Worker) ================= */
+async function compressImage(file, maxSide = 1600, quality = 0.82) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", quality));
+    return blob ? new File([blob], "foto.jpg", { type: "image/jpeg" }) : file;
+  } catch (e) { return file; }
 }
-function openCloudinaryWidget(cb) {
-  if (!cloudinaryWidget) initCloudinaryWidget();
-  if (!cloudinaryWidget) { toast("Cloudinary belum siap.", "err"); return; }
-  uploadSuccessCallback = cb || null;
-  cloudinaryWidget.open();
+async function uploadImageToWorker(file) {
+  const fd = new FormData();
+  fd.append("file", file, file.name);
+  const user = auth.currentUser;
+  if (!user) throw new Error("Silakan login terlebih dahulu");
+  const idToken = await user.getIdToken();
+  const res = await fetch(UPLOAD_WORKER_URL + "/upload/doc", { method: "POST", headers: { Authorization: "Bearer " + idToken }, body: fd });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) throw new Error(data.error || "Upload gagal");
+  return data.url;
+}
+function openImageUpload(cb) {
+  let inp = document.getElementById("_imgPicker");
+  if (!inp) {
+    inp = document.createElement("input");
+    inp.type = "file"; inp.accept = "image/*"; inp.id = "_imgPicker"; inp.style.display = "none";
+    document.body.appendChild(inp);
+  }
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    if (!f.type.startsWith("image/")) return toast("File harus berupa gambar", "err");
+    if (f.size > 15 * 1024 * 1024) return toast("Ukuran file terlalu besar", "err");
+    toast("Mengunggah foto...");
+    try {
+      const url = await uploadImageToWorker(await compressImage(f));
+      cb && cb(url);
+    } catch (e) { toast("Upload gagal: " + e.message, "err"); }
+  };
+  inp.value = "";
+  inp.click();
 }
 
 /* ================= AUTH ================= */
@@ -2924,7 +2943,7 @@ function attachCustomerEvents() {
   $("#btnSavePassword")?.addEventListener("click", changePassword);
 
   $("#btnUploadSubsidiDoc")?.addEventListener("click", () => {
-    openCloudinaryWidget((url) => { if (!url) return toast("Upload gagal", "err"); showSubsidiDocPreview(url); toast('<i class="fas fa-circle-check"></i> Foto dokumen berhasil dikirim', "ok"); });
+    openImageUpload((url) => { if (!url) return toast("Upload gagal", "err"); showSubsidiDocPreview(url); toast('<i class="fas fa-circle-check"></i> Foto dokumen berhasil dikirim', "ok"); });
   });
   $("#subsidiDocDel")?.addEventListener("click", () => { resetSubsidiDocPreview(); toast("Dokumen dihapus, silakan upload ulang"); });
 }
